@@ -134,6 +134,7 @@ app.get(
     }),
 );
 
+
 app.get(
   '/api/health',
   {
@@ -143,8 +144,18 @@ app.get(
       summary: 'Health/Readiness',
       description: 'Проверяет, что процесс жив и база данных отвечает.',
       response: {
-        200: { description: 'Ready', content: { 'application/json': { schema: Health } } },
-        503: { description: 'Temporarily unavailable', content: { 'application/problem+json': { schema: ProblemDetails } } },
+        200: {
+          description: 'Ready',
+          content: {
+            'application/json': { schema: Health },
+          },
+        },
+        503: {
+          description: 'Temporarily unavailable',
+          content: {
+            'application/problem+json': { schema: ProblemDetails },
+          },
+        },
       },
     },
   },
@@ -152,9 +163,10 @@ app.get(
     try {
       await app.prisma.$queryRaw`SELECT 1`
       return { ok: true } as Health
-    } catch {
-      // Возвращаем 503, чтобы балансировщик мог вывести инстанс из ротации.
-      reply.code(503).type('application/problem+json').send({
+    } catch (error) {
+      app.log.error({ err: error }, 'Health check failed')
+
+      return reply.code(503).type('application/problem+json').send({
         type: 'https://example.com/problems/dependency-unavailable',
         title: 'Service Unavailable',
         status: 503,
@@ -164,6 +176,7 @@ app.get(
     }
   }
 )
+
   // hide скрывает сам маршрут из генерируемой спецификации.
   app.get(
     '/openapi.json',
