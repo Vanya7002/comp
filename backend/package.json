@@ -4,11 +4,13 @@
   "description": "",
   "main": "index.js",
   "scripts": {
-    "test": "echo \"Error: no test specified\" && exit 1",
-    "dev": "tsx watch src/server.ts",
-    "build": "tsc",
-    "lint": "oxlint",
-    "start": "node dist/server.js"
+    "dev": "prisma generate --schema=prisma/schema.prisma && tsx watch src/server.ts",
+    "build": "prisma generate --schema=prisma/schema.prisma && tsc && node -e \"const fs=require('node:fs');for(const f of fs.readdirSync('src/generated/prisma'))if(f.endsWith('.node'))fs.copyFileSync('src/generated/prisma/'+f,'dist/generated/prisma/'+f)\"",
+    "start": "node dist/server.js",
+    "lint": "oxlint --ignore-pattern dist --ignore-pattern src/generated",
+    "test": "tsx --test test/*.test.ts",
+    "db:generate": "prisma generate --schema=prisma/schema.prisma",
+    "db:deploy": "prisma migrate deploy --schema=prisma/schema.prisma"
   },
   "keywords": [],
   "author": "",
@@ -23,7 +25,9 @@
     "@fastify/type-provider-typebox": "^6.3.0",
     "@prisma/client": "^6.19.3",
     "@sinclair/typebox": "^0.34.52",
+    "dotenv": "^16.6.1",
     "fastify": "^5.12.7",
+    "fastify-plugin": "^6.0.0",
     "prisma": "^6.19.3"
   },
   "devDependencies": {
@@ -31,12 +35,5 @@
     "oxlint": "^1.89.0",
     "tsx": "^4.23.15",
     "typescript": "^7.0.2"
-  },
-  "scripts": {
-    "dev": "tsx src/server.ts",
-    "build": "tsc",
-    "start": "node dist/server.js",
-    "db:generate": "prisma generate",
-    "db:deploy": "prisma migrate deploy"
   }
 }

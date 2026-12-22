@@ -19,7 +19,7 @@ import { AuthProvider } from "./context/auth";
 
 
 async function enableMocking() {
-  if (import.meta.env.DEV) {
+  if (import.meta.env.DEV && import.meta.env.VITE_USE_MOCKS === "true") {
     const { worker } = await import("./mocks/browser");
 
     await worker.start({
@@ -43,7 +43,7 @@ enableMocking().then(() => {
       <ThemeProvider theme={theme}>
         <CssBaseline />
 
-        <BrowserRouter>
+        <BrowserRouter basename={import.meta.env.BASE_URL}>
           <AuthProvider>
             <App />
           </AuthProvider>

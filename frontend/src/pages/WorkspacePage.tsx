@@ -1,18 +1,14 @@
-import { useMemo, useState, type ReactNode } from "react";
+import { useEffect, useMemo, useState, type ReactNode } from "react";
 import { useLocation, useNavigate } from "react-router-dom";
 import { Add, Search, Download, FilterList, ComputerOutlined, AccountCircleOutlined, EditOutlined, CheckCircleOutlined } from "@mui/icons-material";
 import { Alert, Box, Button, Card, CardContent, Chip, InputAdornment, MenuItem, Paper, Table, TableBody, TableCell, TableContainer, TableHead, TableRow, TextField, Typography } from "@mui/material";
 import { useAuth } from "../context/auth";
+import { fetchComputers, type ComputerDto } from "../api/computerAPI";
+import { fetchComputerTypes } from "../api/computerTypes";
 
 type ComputerStatus = "available" | "occupied" | "maintenance";
 const statusLabel: Record<ComputerStatus, string> = { available: "Свободен", occupied: "Занят", maintenance: "Обслуживание" };
 const statusColor: Record<ComputerStatus, "success" | "error" | "warning"> = { available: "success", occupied: "error", maintenance: "warning" };
-const computers = Array.from({ length: 15 }, (_, i) => {
-  const id = i + 1;
-  const typeId = id >= 11 ? 2 : id === 3 ? 2 : 1;
-  const status: ComputerStatus = [2, 6, 9, 12].includes(id) ? "occupied" : [4, 14].includes(id) ? "maintenance" : "available";
-  return { id, number: `PC${String(id).padStart(2, "0")}`, typeId, typeName: typeId === 2 ? "VIP" : "Обычный", price: typeId === 2 ? 180 : 100, status };
-});
 const users = [
   { id: 1, name: "Иван Петров", email: "ivan@example.com", role: "Клиент", balance: "1 500 ₽", state: "Активен" },
   { id: 2, name: "Анна Смирнова", email: "anna@example.com", role: "Клиент", balance: "850 ₽", state: "Активен" },
@@ -51,7 +47,43 @@ export default function WorkspacePage() {
   const [name, setName] = useState(user?.name ?? "Иван Петров");
   const [email, setEmail] = useState("ivan@example.com");
   const [saved, setSaved] = useState(false);
-  const filteredComputers = useMemo(() => computers.filter((pc) => pc.number.toLowerCase().includes(query.toLowerCase()) && (status === "all" || pc.status === status) && (type === "all" || String(pc.typeId) === type)), [query, status, type]);
+  const [computers, setComputers] = useState<ComputerDto[]>([]);
+  const [computerPrices, setComputerPrices] = useState<Record<number, number>>({});
+  const [computerTypeNames, setComputerTypeNames] = useState<Record<number, string>>({});
+  const [computersLoading, setComputersLoading] = useState(false);
+  const [computersError, setComputersError] = useState("");
+
+  useEffect(() => {
+    if (pathname !== "/computers" && pathname !== "/admin/computers") return;
+    let active = true;
+    setComputersLoading(true);
+    setComputersError("");
+    Promise.all([fetchComputers(), fetchComputerTypes()])
+      .then(([computerResponse, typeResponse]) => {
+        if (!active) return;
+        setComputers(computerResponse.items);
+        setComputerPrices(Object.fromEntries(typeResponse.items.map((item) => [item.id, item.pricePerHour])));
+        setComputerTypeNames(Object.fromEntries(typeResponse.items.map((item) => [item.id, item.name])));
+      })
+      .catch(() => {
+        if (active) setComputersError("Не удалось загрузить компьютеры с сервера.");
+      })
+      .finally(() => { if (active) setComputersLoading(false); });
+    return () => { active = false; };
+  }, [pathname]);
+
+  const filteredComputers = useMemo(
+    () => computers
+      .filter((pc) => pc.number.toLowerCase().includes(query.toLowerCase()) &&
+        (status === "all" || pc.status === status) &&
+        (type === "all" || String(pc.typeId) === type))
+      .map((pc) => ({
+        ...pc,
+        typeName: computerTypeNames[pc.typeId] ?? "Неизвестный тип",
+        price: computerPrices[pc.typeId] ?? 0,
+      })),
+    [computers, query, status, type, computerPrices, computerTypeNames],
+  );
 
   if (pathname === "/profile") return <Box sx={{ maxWidth: 900, mx: "auto" }}><PageHeading title={title} subtitle="Информация вашей учётной записи и баланс" /><Box sx={{ display: "grid", gridTemplateColumns: { xs: "1fr", md: "300px 1fr" }, gap: 2.5 }}><Card><CardContent sx={{ textAlign: "center", p: 3 }}><Box sx={{ mx: "auto", width: 76, height: 76, borderRadius: "50%", display: "grid", placeItems: "center", bgcolor: "primary.light", color: "primary.main", mb: 1.5 }}><AccountCircleOutlined sx={{ fontSize: 38 }} /></Box><Typography sx={{ fontWeight: 750, fontSize: 18 }}>{name}</Typography><Typography color="text.secondary" sx={{ fontSize: 13, mt: 0.5 }}>{email}</Typography><Chip label="Клиент клуба" color="primary" variant="outlined" sx={{ mt: 2 }} /><Box sx={{ mt: 3, p: 2, bgcolor: "#F7F8FC", borderRadius: 2 }}><Typography color="text.secondary" sx={{ fontSize: 12 }}>Текущий баланс</Typography><Typography sx={{ fontSize: 27, fontWeight: 750, mt: 0.5 }}>1 500 ₽</Typography><Button fullWidth variant="contained" sx={{ mt: 1.5 }} onClick={() => setSaved(true)}>Пополнить баланс</Button></Box>{saved && <Alert severity="info" sx={{ mt: 2, textAlign: "left" }}>Пополнение будет доступно после подключения backend.</Alert>}</CardContent></Card><Card><CardContent sx={{ p: 3 }}><Typography sx={{ fontWeight: 750, fontSize: 17, mb: 2 }}>Личные данные</Typography><Box component="form" onSubmit={(e) => { e.preventDefault(); update({ name }); setSaved(true); }} sx={{ display: "grid", gap: 2 }}><TextField label="ФИО" value={name} onChange={(e) => setName(e.target.value)} required fullWidth /><TextField label="Email" type="email" value={email} onChange={(e) => setEmail(e.target.value)} required fullWidth /><TextField label="Телефон" defaultValue="+7 (900) 123-45-67" fullWidth /><Button type="submit" variant="contained" sx={{ justifySelf: "start" }} startIcon={<CheckCircleOutlined />}>Сохранить изменения</Button>{saved && <Alert severity="success">Изменения сохранены в текущем интерфейсе.</Alert>}</Box></CardContent></Card></Box></Box>;
 
@@ -67,5 +99,5 @@ export default function WorkspacePage() {
   }
 
   const isAdminComputers = pathname === "/admin/computers";
-  return <Box><PageHeading title={title} subtitle={isAdminComputers ? "Просмотр и управление компьютерным парком" : "Выберите компьютер для игровой сессии"} action={isAdminComputers ? <Button variant="contained" startIcon={<Add />} onClick={() => alert("Добавление компьютера подключим к backend позже.")}>Добавить ПК</Button> : undefined} /><Box sx={{ display: "flex", gap: 1, flexWrap: "wrap", mb: 2 }}><TextField size="small" placeholder="Поиск по номеру ПК" value={query} onChange={(e) => setQuery(e.target.value)} sx={{ width: { xs: "100%", sm: 240 } }} slotProps={{ input: { startAdornment: <InputAdornment position="start"><Search fontSize="small" /></InputAdornment> }}} /><TextField select size="small" label="Статус" value={status} onChange={(e) => setStatus(e.target.value)} sx={{ minWidth: 160 }}><MenuItem value="all">Все статусы</MenuItem><MenuItem value="available">Свободен</MenuItem><MenuItem value="occupied">Занят</MenuItem><MenuItem value="maintenance">Обслуживание</MenuItem></TextField><TextField select size="small" label="Тип ПК" value={type} onChange={(e) => setType(e.target.value)} sx={{ minWidth: 140 }}><MenuItem value="all">Все типы</MenuItem><MenuItem value="1">Обычный</MenuItem><MenuItem value="2">VIP</MenuItem></TextField><Button variant="outlined" startIcon={<FilterList />} onClick={() => { setQuery(""); setStatus("all"); setType("all"); }}>Сбросить</Button></Box><Box sx={{ display: "grid", gridTemplateColumns: { xs: "1fr", sm: "repeat(2,minmax(0,1fr))", lg: "repeat(3,minmax(0,1fr))" }, gap: 2 }}>{filteredComputers.map((pc) => <Card key={pc.id} sx={{ p: 2, borderRadius: 2.5 }}><Box sx={{ display: "flex", justifyContent: "space-between", alignItems: "flex-start", gap: 1 }}><Box sx={{ display: "flex", gap: 1.5, alignItems: "center" }}><Box sx={{ width: 42, height: 42, borderRadius: 2, bgcolor: "#F0F3FA", display: "grid", placeItems: "center", color: "primary.main" }}><ComputerOutlined /></Box><Box><Typography sx={{ fontWeight: 750 }}>{pc.number}</Typography><Typography sx={{ fontSize: 12, color: "text.secondary" }}>{pc.typeName}</Typography></Box></Box><Chip size="small" color={statusColor[pc.status]} label={statusLabel[pc.status]} /></Box><Box sx={{ display: "flex", justifyContent: "space-between", alignItems: "center", mt: 2.5 }}><Typography sx={{ fontSize: 14, fontWeight: 700 }}>{pc.price} ₽ <Typography component="span" sx={{ fontSize: 12, color: "text.secondary" }}>/ час</Typography></Typography>{isAdminComputers ? <Button size="small" startIcon={<EditOutlined />} onClick={() => alert(`Настройки ${pc.number} появятся после подключения backend.`)}>Изменить</Button> : <Button size="small" variant="contained" disabled={pc.status !== "available"} onClick={() => alert(`Выбран ${pc.number}. Запуск сессии подключим к backend.`)}>Выбрать</Button>}</Box></Card>)}</Box>{filteredComputers.length === 0 && <Alert severity="info" sx={{ mt: 2 }}>По выбранным фильтрам компьютеры не найдены.</Alert>}</Box>;
+  return <Box><PageHeading title={title} subtitle={isAdminComputers ? "Просмотр и управление компьютерным парком" : "Выберите компьютер для игровой сессии"} action={isAdminComputers ? <Button variant="contained" startIcon={<Add />} onClick={() => alert("Добавление компьютера подключим к backend позже.")}>Добавить ПК</Button> : undefined} /><Box sx={{ display: "flex", gap: 1, flexWrap: "wrap", mb: 2 }}><TextField size="small" placeholder="Поиск по номеру ПК" value={query} onChange={(e) => setQuery(e.target.value)} sx={{ width: { xs: "100%", sm: 240 } }} slotProps={{ input: { startAdornment: <InputAdornment position="start"><Search fontSize="small" /></InputAdornment> }}} /><TextField select size="small" label="Статус" value={status} onChange={(e) => setStatus(e.target.value)} sx={{ minWidth: 160 }}><MenuItem value="all">Все статусы</MenuItem><MenuItem value="available">Свободен</MenuItem><MenuItem value="occupied">Занят</MenuItem><MenuItem value="maintenance">Обслуживание</MenuItem></TextField><TextField select size="small" label="Тип ПК" value={type} onChange={(e) => setType(e.target.value)} sx={{ minWidth: 140 }}><MenuItem value="all">Все типы</MenuItem><MenuItem value="1">Обычный</MenuItem><MenuItem value="2">VIP</MenuItem></TextField><Button variant="outlined" startIcon={<FilterList />} onClick={() => { setQuery(""); setStatus("all"); setType("all"); }}>Сбросить</Button></Box>{computersError && <Alert severity="error" sx={{ mb: 2 }}>{computersError}</Alert>}{computersLoading && <Alert severity="info" sx={{ mb: 2 }}>Загрузка компьютеров...</Alert>}<Box sx={{ display: "grid", gridTemplateColumns: { xs: "1fr", sm: "repeat(2,minmax(0,1fr))", lg: "repeat(3,minmax(0,1fr))" }, gap: 2 }}>{filteredComputers.map((pc) => <Card key={pc.id} sx={{ p: 2, borderRadius: 2.5 }}><Box sx={{ display: "flex", justifyContent: "space-between", alignItems: "flex-start", gap: 1 }}><Box sx={{ display: "flex", gap: 1.5, alignItems: "center" }}><Box sx={{ width: 42, height: 42, borderRadius: 2, bgcolor: "#F0F3FA", display: "grid", placeItems: "center", color: "primary.main" }}><ComputerOutlined /></Box><Box><Typography sx={{ fontWeight: 750 }}>{pc.number}</Typography><Typography sx={{ fontSize: 12, color: "text.secondary" }}>{pc.typeName}</Typography></Box></Box><Chip size="small" color={statusColor[pc.status]} label={statusLabel[pc.status]} /></Box><Box sx={{ display: "flex", justifyContent: "space-between", alignItems: "center", mt: 2.5 }}><Typography sx={{ fontSize: 14, fontWeight: 700 }}>{pc.price} ₽ <Typography component="span" sx={{ fontSize: 12, color: "text.secondary" }}>/ час</Typography></Typography>{isAdminComputers ? <Button size="small" startIcon={<EditOutlined />} onClick={() => alert(`Настройки ${pc.number} появятся после подключения backend.`)}>Изменить</Button> : <Button size="small" variant="contained" disabled={pc.status !== "available"} onClick={() => alert(`Выбран ${pc.number}. Запуск сессии подключим к backend.`)}>Выбрать</Button>}</Box></Card>)}</Box>{filteredComputers.length === 0 && <Alert severity="info" sx={{ mt: 2 }}>По выбранным фильтрам компьютеры не найдены.</Alert>}</Box>;
 }

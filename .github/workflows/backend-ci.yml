@@ -1,12 +1,12 @@
 name: Backend CI
 on:
   push:
-    branches: [ master ]
+    branches: [ main ]
     paths:
       - 'backend/**'
       - '.github/workflows/backend-ci.yml'
   pull_request:
-    branches: [ master ]
+    branches: [ main ]
     paths:
       - 'backend/**'
 jobs:
@@ -28,6 +28,10 @@ jobs:
         run: npm ci
       - name: Lint
         run: npm run lint
+      - name: Build
+        run: npm run build
+        env:
+          DATABASE_URL: postgresql://ci:ci@localhost:5432/ci
       - name: Run tests
         # тестов пока нет — заменяем на безопасный плейсхолдер,
         # чтобы workflow оставался зелёным до появления первых тестов

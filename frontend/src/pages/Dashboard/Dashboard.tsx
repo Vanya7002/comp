@@ -56,7 +56,7 @@ export default function Dashboard() {
         }));
       })
       .catch(() => {
-        if (active) setLoadError("Не удалось загрузить компьютеры. Проверьте, что MSW запущен.");
+        if (active) setLoadError("Не удалось загрузить компьютеры с сервера. Проверьте доступность backend.");
       })
       .finally(() => { if (active) setLoading(false); });
     return () => { active = false; };

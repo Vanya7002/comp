@@ -29,9 +29,12 @@ export async function buildApp() {
   // Инфраструктурные плагины
   await app.register(helmet)
 
-  // CORS для локального frontend
+  // CORS для локального и prod frontend
   await app.register(cors, {
-    origin: [/^http:\/\/localhost:\d+$/],
+    origin: [
+      'https://vanya7002.github.io',
+      /^http:\/\/(localhost|127\.0\.0\.1):\d+$/,
+    ],
     credentials: false,
   })
 
@@ -68,6 +71,10 @@ export async function buildApp() {
       },
       servers: [{ url: 'http://localhost:3000' }],
       tags: [
+        {
+          name: 'Computers',
+          description: 'Каталог компьютеров и тарифов',
+        },
         {
           name: 'Users',
           description: 'Маршруты для управления пользователями',
@@ -111,6 +118,69 @@ export async function buildApp() {
       instance: request.url,
     } satisfies ProblemDetails)
   })
+
+  // Каталог типов компьютеров
+  app.get(
+    '/api/computer-types',
+    {
+      schema: {
+        operationId: 'listComputerTypes',
+        tags: ['Computers'],
+        summary: 'Возвращает список типов компьютеров',
+      },
+    },
+    async (request) => {
+      const query = request.query as { page?: string }
+      const page = Math.max(1, Number(query.page ?? 1) || 1)
+      const pageSize = 50
+      const [items, total] = await Promise.all([
+        app.prisma.computerType.findMany({
+          orderBy: { id: 'asc' },
+          skip: (page - 1) * pageSize,
+          take: pageSize,
+          select: { id: true, name: true, pricePerHour: true },
+        }),
+        app.prisma.computerType.count(),
+      ])
+      return { items, page, total }
+    },
+  )
+
+  // Список компьютеров
+  app.get(
+    '/api/computers',
+    {
+      schema: {
+        operationId: 'listComputers',
+        tags: ['Computers'],
+        summary: 'Возвращает список компьютеров',
+      },
+    },
+    async (request) => {
+      const query = request.query as { page?: string; status?: string; typeId?: string }
+      const page = Math.max(1, Number(query.page ?? 1) || 1)
+      const pageSize = 50
+      const rawTypeId = query.typeId?.trim()
+      const parsedTypeId = rawTypeId ? Number(rawTypeId) : Number.NaN
+      const where = {
+        ...(query.status && ['available', 'occupied', 'maintenance'].includes(query.status)
+          ? { status: query.status as 'available' | 'occupied' | 'maintenance' }
+          : {}),
+        ...(Number.isInteger(parsedTypeId) ? { typeId: parsedTypeId } : {}),
+      }
+      const [items, total] = await Promise.all([
+        app.prisma.computer.findMany({
+          where,
+          orderBy: { id: 'asc' },
+          skip: (page - 1) * pageSize,
+          take: pageSize,
+          select: { id: true, number: true, typeId: true, status: true },
+        }),
+        app.prisma.computer.count({ where }),
+      ])
+      return { items, page, total }
+    },
+  )
 
   // Получение списка пользователей
   app.get(
