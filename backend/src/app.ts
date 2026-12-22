@@ -148,6 +148,7 @@ export async function buildApp() {
       '/api/computers',
       '/api/computer-types',
       '/api/sessions',
+      '/api/statistics',
       '/api/users',
       '/openapi.json',
     ],
@@ -361,6 +362,84 @@ export async function buildApp() {
         })
         return { session }
       })
+    },
+  )
+
+  // Сводная статистика клуба
+  app.get(
+    '/api/statistics',
+    {
+      schema: {
+        operationId: 'getStatistics',
+        tags: ['Computers'],
+        summary: 'Возвращает сводную статистику по парку ПК, сессиям и выручке',
+      },
+    },
+    async () => {
+      const startOfToday = new Date()
+      startOfToday.setHours(0, 0, 0, 0)
+
+      const [types, computers, activeSessions, totalSessions, todayAgg, totalAgg] =
+        await Promise.all([
+          app.prisma.computerType.findMany({
+            orderBy: { id: 'asc' },
+            select: { id: true, name: true },
+          }),
+          app.prisma.computer.findMany({
+            select: { status: true, typeId: true },
+          }),
+          app.prisma.session.count({ where: { status: 'active' } }),
+          app.prisma.session.count(),
+          app.prisma.session.aggregate({
+            where: { startedAt: { gte: startOfToday } },
+            _count: { _all: true },
+            _sum: { cost: true },
+          }),
+          app.prisma.session.aggregate({
+            _sum: { cost: true },
+          }),
+        ])
+
+      const totalComputers = computers.length
+      let availableComputers = 0
+      let occupiedComputers = 0
+      let maintenanceComputers = 0
+      for (const pc of computers) {
+        if (pc.status === 'available') availableComputers++
+        else if (pc.status === 'occupied') occupiedComputers++
+        else if (pc.status === 'maintenance') maintenanceComputers++
+      }
+
+      const byType = types.map((t) => {
+        const list = computers.filter((c) => c.typeId === t.id)
+        const occupied = list.filter((c) => c.status === 'occupied').length
+        const available = list.filter((c) => c.status === 'available').length
+        return {
+          typeId: t.id,
+          name: t.name,
+          total: list.length,
+          occupied,
+          available,
+          percent: list.length > 0 ? Math.round((occupied / list.length) * 100) : 0,
+        }
+      })
+
+      return {
+        totalComputers,
+        availableComputers,
+        occupiedComputers,
+        maintenanceComputers,
+        activeSessions,
+        totalSessions,
+        todaySessions: todayAgg._count._all,
+        todayRevenue: todayAgg._sum.cost ?? 0,
+        totalRevenue: totalAgg._sum.cost ?? 0,
+        utilization: {
+          overallPercent:
+            totalComputers > 0 ? Math.round((occupiedComputers / totalComputers) * 100) : 0,
+          byType,
+        },
+      }
     },
   )
 

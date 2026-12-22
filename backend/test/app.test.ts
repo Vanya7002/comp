@@ -306,4 +306,64 @@ describe('Computer Club Backend API', () => {
       await app.prisma.computer.delete({ where: { id: pc.id } })
     }
   })
+
+  it('GET /api/statistics returns real computer counts, utilization, and revenue', async () => {
+    const res = await app.inject({ method: 'GET', url: '/api/statistics' })
+    assert.equal(res.statusCode, 200)
+    const stats = res.json() as {
+      totalComputers: number
+      availableComputers: number
+      occupiedComputers: number
+      maintenanceComputers: number
+      activeSessions: number
+      totalSessions: number
+      todaySessions: number
+      todayRevenue: number
+      totalRevenue: number
+      utilization: {
+        overallPercent: number
+        byType: Array<{ typeId: number; name: string; total: number; occupied: number; available: number; percent: number }>
+      }
+    }
+    assert.equal(stats.totalComputers, 15)
+    assert.equal(stats.availableComputers, 9)
+    assert.equal(stats.occupiedComputers, 4)
+    assert.equal(stats.maintenanceComputers, 2)
+    assert.equal(stats.utilization.overallPercent, Math.round((4 / 15) * 100))
+    assert.equal(stats.utilization.byType.length, 2)
+    const regular = stats.utilization.byType.find((t) => t.name === 'Обычный')
+    const vip = stats.utilization.byType.find((t) => t.name === 'VIP')
+    assert.ok(regular && vip)
+    assert.equal(regular.total, 9)
+    assert.equal(regular.occupied, 3)
+    assert.equal(vip.total, 6)
+    assert.equal(vip.occupied, 1)
+
+    // Book a session and confirm live stats reflect it
+    const meBefore = (await app.inject({ method: 'GET', url: '/api/me' })).json() as {
+      id: string
+      balance: number
+    }
+    const created = (
+      await app.inject({
+        method: 'POST',
+        url: '/api/sessions',
+        payload: { computerId: 1, durationHours: 2 },
+      })
+    ).json() as { session: { id: number } }
+
+    try {
+      const after = (await app.inject({ method: 'GET', url: '/api/statistics' })).json() as typeof stats
+      assert.equal(after.occupiedComputers, stats.occupiedComputers + 1)
+      assert.equal(after.availableComputers, stats.availableComputers - 1)
+      assert.equal(after.activeSessions, stats.activeSessions + 1)
+      assert.equal(after.todaySessions, stats.todaySessions + 1)
+      assert.equal(after.todayRevenue, stats.todayRevenue + 200)
+      assert.equal(after.totalRevenue, stats.totalRevenue + 200)
+    } finally {
+      await app.inject({ method: 'POST', url: `/api/sessions/${created.session.id}/finish` })
+      await app.prisma.session.delete({ where: { id: created.session.id } })
+      await app.prisma.user.update({ where: { id: meBefore.id }, data: { balance: meBefore.balance } })
+    }
+  })
 })

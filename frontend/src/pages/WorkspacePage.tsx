@@ -46,9 +46,11 @@ import {
   extractApiError,
   fetchMe,
   fetchSessions,
+  fetchStatistics,
   finishSession,
   topupBalance,
   type SessionDto,
+  type StatisticsDto,
 } from "../api/clubAPI";
 import BookingDialog, { type BookableComputer } from "../components/BookingDialog/BookingDialog";
 
@@ -224,6 +226,11 @@ export default function WorkspacePage() {
   const [sessionsError, setSessionsError] = useState("");
   const [finishingId, setFinishingId] = useState<number | null>(null);
 
+  // Real statistics state
+  const [stats, setStats] = useState<StatisticsDto | null>(null);
+  const [statsLoading, setStatsLoading] = useState(false);
+  const [statsError, setStatsError] = useState("");
+
   useEffect(() => {
     if (pathname !== "/profile" && pathname !== "/computers" && pathname !== "/admin/computers") {
       return;
@@ -293,6 +300,27 @@ export default function WorkspacePage() {
         if (active) setSessionsError("Не удалось загрузить сессии с сервера.");
       } finally {
         if (active) setSessionsLoading(false);
+      }
+    };
+    void load();
+    return () => {
+      active = false;
+    };
+  }, [pathname]);
+
+  useEffect(() => {
+    if (pathname !== "/admin/statistics") return;
+    let active = true;
+    const load = async () => {
+      setStatsLoading(true);
+      setStatsError("");
+      try {
+        const data = await fetchStatistics();
+        if (active) setStats(data);
+      } catch {
+        if (active) setStatsError("Не удалось загрузить статистику с сервера.");
+      } finally {
+        if (active) setStatsLoading(false);
       }
     };
     void load();
@@ -593,52 +621,100 @@ export default function WorkspacePage() {
   }
 
   if (pathname === "/admin/statistics") {
+    const availablePercent =
+      stats && stats.totalComputers > 0
+        ? Math.round((stats.availableComputers / stats.totalComputers) * 100)
+        : 0;
+    const bars = stats
+      ? [
+          ...stats.utilization.byType.map((item) => ({
+            label: `${item.name} (${item.occupied} из ${item.total} занято)`,
+            value: item.percent,
+          })),
+          {
+            label: `Средняя загрузка (${stats.occupiedComputers} из ${stats.totalComputers} занято)`,
+            value: stats.utilization.overallPercent,
+          },
+        ]
+      : [];
+
     return (
       <Box>
         <PageHeading
           title={title}
-          subtitle="Сводные показатели работы компьютерного клуба"
+          subtitle="Сводные показатели работы компьютерного клуба из базы данных"
           action={
             <Button variant="outlined" startIcon={<Download />} onClick={() => window.print()}>
               Экспорт отчёта
             </Button>
           }
         />
-        <Box
-          sx={{
-            display: "grid",
-            gridTemplateColumns: { xs: "1fr", sm: "repeat(2,1fr)", lg: "repeat(4,1fr)" },
-            gap: 2,
-            mb: 3,
-          }}
-        >
-          <Metric label="Компьютеров" value="15" note="Всего в клубе" />
-          <Metric label="Свободно сейчас" value="9" note="60% парка" />
-          <Metric label="Сессий сегодня" value="28" note="+12% к прошлой неделе" />
-          <Metric label="Выручка сегодня" value="8 420 ₽" note="Демо-данные" />
-        </Box>
-        <Card>
-          <CardContent>
-            <Typography sx={{ fontWeight: 750, mb: 2 }}>Загрузка компьютеров</Typography>
-            {[
-              { label: "Обычные ПК", value: 68 },
-              { label: "VIP-компьютеры", value: 42 },
-              { label: "Средняя загрузка", value: 57 },
-            ].map((item) => (
-              <Box key={item.label} sx={{ mb: 2 }}>
-                <Box sx={{ display: "flex", justifyContent: "space-between", mb: 0.75 }}>
-                  <Typography sx={{ fontSize: 13 }}>{item.label}</Typography>
-                  <Typography sx={{ fontSize: 13, fontWeight: 700 }}>{item.value}%</Typography>
-                </Box>
-                <Box sx={{ height: 10, bgcolor: "#EDF0F7", borderRadius: 5, overflow: "hidden" }}>
-                  <Box
-                    sx={{ height: "100%", width: `${item.value}%`, bgcolor: "primary.main", borderRadius: 5 }}
-                  />
-                </Box>
-              </Box>
-            ))}
-          </CardContent>
-        </Card>
+        {statsError && (
+          <Alert severity="error" sx={{ mb: 2 }}>
+            {statsError}
+          </Alert>
+        )}
+        {statsLoading && !stats && (
+          <Alert severity="info" sx={{ mb: 2 }}>
+            Загрузка статистики...
+          </Alert>
+        )}
+        {stats && (
+          <>
+            <Box
+              sx={{
+                display: "grid",
+                gridTemplateColumns: { xs: "1fr", sm: "repeat(2,1fr)", lg: "repeat(4,1fr)" },
+                gap: 2,
+                mb: 3,
+              }}
+            >
+              <Metric
+                label="Компьютеров"
+                value={String(stats.totalComputers)}
+                note={`Занято: ${stats.occupiedComputers} · Обслуживание: ${stats.maintenanceComputers}`}
+              />
+              <Metric
+                label="Свободно сейчас"
+                value={String(stats.availableComputers)}
+                note={`${availablePercent}% парка`}
+              />
+              <Metric
+                label="Сессий сегодня"
+                value={String(stats.todaySessions)}
+                note={`Активных: ${stats.activeSessions} · Всего: ${stats.totalSessions}`}
+              />
+              <Metric
+                label="Выручка сегодня"
+                value={`${stats.todayRevenue.toLocaleString("ru-RU")} ₽`}
+                note={`Всего: ${stats.totalRevenue.toLocaleString("ru-RU")} ₽`}
+              />
+            </Box>
+            <Card>
+              <CardContent>
+                <Typography sx={{ fontWeight: 750, mb: 2 }}>Загрузка компьютеров</Typography>
+                {bars.map((item) => (
+                  <Box key={item.label} sx={{ mb: 2 }}>
+                    <Box sx={{ display: "flex", justifyContent: "space-between", mb: 0.75 }}>
+                      <Typography sx={{ fontSize: 13 }}>{item.label}</Typography>
+                      <Typography sx={{ fontSize: 13, fontWeight: 700 }}>{item.value}%</Typography>
+                    </Box>
+                    <Box sx={{ height: 10, bgcolor: "#EDF0F7", borderRadius: 5, overflow: "hidden" }}>
+                      <Box
+                        sx={{
+                          height: "100%",
+                          width: `${item.value}%`,
+                          bgcolor: "primary.main",
+                          borderRadius: 5,
+                        }}
+                      />
+                    </Box>
+                  </Box>
+                ))}
+              </CardContent>
+            </Card>
+          </>
+        )}
       </Box>
     );
   }

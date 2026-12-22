@@ -85,6 +85,34 @@ export async function finishSession(
   return data;
 }
 
+export interface StatisticsDto {
+  totalComputers: number;
+  availableComputers: number;
+  occupiedComputers: number;
+  maintenanceComputers: number;
+  activeSessions: number;
+  totalSessions: number;
+  todaySessions: number;
+  todayRevenue: number;
+  totalRevenue: number;
+  utilization: {
+    overallPercent: number;
+    byType: Array<{
+      typeId: number;
+      name: string;
+      total: number;
+      occupied: number;
+      available: number;
+      percent: number;
+    }>;
+  };
+}
+
+export async function fetchStatistics(): Promise<StatisticsDto> {
+  const { data } = await http.get<StatisticsDto>("/statistics");
+  return data;
+}
+
 export function extractApiError(err: unknown, fallback: string): string {
   if (axios.isAxiosError(err)) {
     const detail = (err.response?.data as { detail?: string } | undefined)?.detail;
