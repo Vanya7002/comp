@@ -37,7 +37,7 @@ jobs:
       - name: Lint
         run: npm run lint
       - name: Build
-        run: npm run build -- --base=/comp/
+        run: npm run build -- --base=/comp/ && cp dist/index.html dist/404.html
       - name: Upload artifact for Pages
         uses: actions/upload-pages-artifact@v3
         with:

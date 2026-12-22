@@ -27,6 +27,7 @@ export interface Computer {
 
 interface ComputerCardProps {
   computer: Computer;
+  onSelect?: (computer: Computer) => void;
 }
 
 const statusStyles: Record<
@@ -54,6 +55,7 @@ const statusStyles: Record<
 
 export default function ComputerCard({
   computer,
+  onSelect,
 }: ComputerCardProps) {
   const isAvailable =
     computer.status === "Свободен";
@@ -173,6 +175,7 @@ export default function ComputerCard({
             : "outlined"
         }
         disabled={!isAvailable}
+        onClick={() => onSelect?.(computer)}
         sx={{
           mt: "auto",
           height: 38,

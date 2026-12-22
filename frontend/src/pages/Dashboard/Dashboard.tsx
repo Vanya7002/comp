@@ -16,6 +16,8 @@ import { useEffect, useState } from "react";
 import { Alert, CircularProgress } from "@mui/material";
 import { fetchComputers } from "../../api/computerAPI";
 import { fetchComputerTypes } from "../../api/computerTypes";
+import { fetchMe, fetchSessions, type SessionDto } from "../../api/clubAPI";
+import BookingDialog, { type BookableComputer } from "../../components/BookingDialog/BookingDialog";
 
 import ComputerCard from "../../components/ComputerCard/ComputerCard";
 
@@ -35,13 +37,17 @@ const statusLabels = {
 export default function Dashboard() {
   const navigate = useNavigate();
   const [computers, setComputers] = useState<Computer[]>([]);
+  const [balance, setBalance] = useState<number | null>(null);
+  const [sessions, setSessions] = useState<SessionDto[]>([]);
+  const [selectedComputer, setSelectedComputer] = useState<BookableComputer | null>(null);
+  const [notice, setNotice] = useState("");
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState("");
 
   useEffect(() => {
     let active = true;
-    Promise.all([fetchComputers(), fetchComputerTypes()])
-      .then(([computerResponse, typeResponse]) => {
+    Promise.all([fetchComputers(), fetchComputerTypes(), fetchMe(), fetchSessions()])
+      .then(([computerResponse, typeResponse, me, sessionsResponse]) => {
         if (!active) return;
         const typeMap = new Map(typeResponse.items.map((item) => [item.id, item]));
         setComputers(computerResponse.items.slice(0, 8).map((item) => {
@@ -54,13 +60,21 @@ export default function Dashboard() {
             status: statusLabels[item.status] as Computer["status"],
           };
         }));
+        setBalance(me.balance);
+        setSessions(sessionsResponse.items);
       })
       .catch(() => {
-        if (active) setLoadError("Не удалось загрузить компьютеры с сервера. Проверьте доступность backend.");
+        if (active) setLoadError("Не удалось загрузить данные с сервера. Проверьте доступность backend.");
       })
       .finally(() => { if (active) setLoading(false); });
     return () => { active = false; };
   }, []);
+
+  const activeSession = sessions.find((s) => s.status === "active");
+  const totalHours = sessions.reduce((sum, s) => sum + s.durationHours, 0);
+  const lastSession = sessions[0];
+  const formatTime = (iso: string) =>
+    new Date(iso).toLocaleTimeString("ru-RU", { hour: "2-digit", minute: "2-digit" });
 
   return (
     <Box
@@ -121,27 +135,27 @@ export default function Dashboard() {
       >
         <StatCard
           title="Баланс"
-          value="1 500 ₽"
+          value={balance !== null ? `${balance.toLocaleString("ru-RU")} ₽` : "—"}
           icon={<PaymentsOutlined />}
         />
 
         <StatCard
           title="Активная сессия"
-          value="PC 05"
-          subtitle="01:42 осталось"
+          value={activeSession ? activeSession.computer.number.replace("PC", "PC ") : "Нет"}
+          subtitle={activeSession ? `до ${formatTime(activeSession.endsAt)}` : "Выберите ПК ниже"}
           icon={<ComputerOutlined />}
         />
 
         <StatCard
           title="Всего часов"
-          value="24,5 ч"
+          value={`${totalHours} ч`}
           icon={<AccessTimeOutlined />}
         />
 
         <StatCard
           title="Последняя сессия"
-          value="Сегодня"
-          subtitle="14:30"
+          value={lastSession ? lastSession.computer.number.replace("PC", "PC ") : "Нет"}
+          subtitle={lastSession ? formatTime(lastSession.startedAt) : "Пока нет броней"}
           icon={<HistoryOutlined />}
         />
       </Box>
@@ -209,6 +223,7 @@ export default function Dashboard() {
       </Box>
 
       {/* Computer cards */}
+      {notice && <Alert severity="success" sx={{ mb: 2 }} onClose={() => setNotice("")}>{notice}</Alert>}
       {loadError && <Alert severity="error" sx={{ mb: 2 }}>{loadError}</Alert>}
       {loading ? <Box sx={{ display: "flex", justifyContent: "center", py: 5 }}><CircularProgress /></Box> : <Box
         sx={{
@@ -227,9 +242,32 @@ export default function Dashboard() {
           <ComputerCard
             key={computer.id}
             computer={computer}
+            onSelect={(pc) =>
+              setSelectedComputer({
+                id: pc.id,
+                number: pc.name.replace(" ", ""),
+                typeName: pc.type,
+                price: pc.price,
+              })
+            }
           />
         ))}
       </Box>}
+      <BookingDialog
+        computer={selectedComputer}
+        balance={balance}
+        onClose={() => setSelectedComputer(null)}
+        onBooked={({ session, balance: nextBalance }) => {
+          setBalance(nextBalance);
+          setSessions((prev) => [session, ...prev]);
+          setComputers((prev) =>
+            prev.map((pc) => (pc.id === session.computerId ? { ...pc, status: "Занят" } : pc))
+          );
+          setNotice(
+            `Компьютер ${session.computer.number} забронирован на ${session.durationHours} ч (${session.cost} ₽).`
+          );
+        }}
+      />
     </Box>
   );
 }

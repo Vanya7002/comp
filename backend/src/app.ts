@@ -10,6 +10,14 @@ import type { TypeBoxTypeProvider } from '@fastify/type-provider-typebox'
 import { ValidationProblem, ProblemDetails, User, Health } from './types.js'
 import prismaPlugin from './plugins/prisma.js'
 
+const DEFAULT_USER_EMAIL = 'ivan@example.com'
+
+function httpError(statusCode: number, message: string): FastifyError {
+  const err = new Error(message) as FastifyError
+  err.statusCode = statusCode
+  return err
+}
+
 export async function buildApp() {
   const app = Fastify({
     logger: true,
@@ -118,6 +126,232 @@ export async function buildApp() {
       instance: request.url,
     } satisfies ProblemDetails)
   })
+
+  // Справка по доступным маршрутам API
+  app.get('/api', async () => ({
+    ok: true,
+    endpoints: [
+      '/api/health',
+      '/api/me',
+      '/api/me/topup',
+      '/api/computers',
+      '/api/computer-types',
+      '/api/sessions',
+      '/api/users',
+      '/openapi.json',
+    ],
+  }))
+
+  const getOrCreateDefaultUser = () =>
+    app.prisma.user.upsert({
+      where: { email: DEFAULT_USER_EMAIL },
+      update: {},
+      create: { email: DEFAULT_USER_EMAIL, name: 'Иван Петров', balance: 1500 },
+      select: { id: true, email: true, name: true, balance: true },
+    })
+
+  // Профиль и баланс текущего пользователя
+  app.get(
+    '/api/me',
+    {
+      schema: {
+        operationId: 'getMe',
+        tags: ['Users'],
+        summary: 'Возвращает профиль и баланс текущего пользователя',
+      },
+    },
+    async () => getOrCreateDefaultUser(),
+  )
+
+  // Пополнение баланса
+  app.post(
+    '/api/me/topup',
+    {
+      schema: {
+        operationId: 'topupBalance',
+        tags: ['Users'],
+        summary: 'Пополняет баланс пользователя',
+        body: T.Object({
+          amount: T.Integer({ minimum: 100, maximum: 50000 }),
+        }),
+      },
+    },
+    async (request) => {
+      const { amount } = request.body
+      const user = await getOrCreateDefaultUser()
+      return app.prisma.user.update({
+        where: { id: user.id },
+        data: { balance: { increment: amount } },
+        select: { id: true, email: true, name: true, balance: true },
+      })
+    },
+  )
+
+  // Список игровых сессий (бронирований)
+  app.get(
+    '/api/sessions',
+    {
+      schema: {
+        operationId: 'listSessions',
+        tags: ['Computers'],
+        summary: 'Возвращает список сессий бронирования',
+      },
+    },
+    async (request) => {
+      const query = request.query as { status?: string }
+      const where =
+        query.status === 'active' || query.status === 'completed'
+          ? { status: query.status as 'active' | 'completed' }
+          : {}
+      const [items, total] = await Promise.all([
+        app.prisma.session.findMany({
+          where,
+          orderBy: { startedAt: 'desc' },
+          include: {
+            computer: {
+              select: {
+                id: true,
+                number: true,
+                status: true,
+                type: { select: { id: true, name: true, pricePerHour: true } },
+              },
+            },
+            user: { select: { id: true, name: true, email: true } },
+          },
+        }),
+        app.prisma.session.count({ where }),
+      ])
+      return { items, total }
+    },
+  )
+
+  // Бронирование компьютера (атомарное списание баланса и блокировка ПК)
+  app.post(
+    '/api/sessions',
+    {
+      schema: {
+        operationId: 'createSession',
+        tags: ['Computers'],
+        summary: 'Бронирует свободный компьютер и списывает стоимость с баланса',
+        body: T.Object({
+          computerId: T.Integer({ minimum: 1 }),
+          durationHours: T.Integer({ minimum: 1, maximum: 12 }),
+        }),
+      },
+    },
+    async (request, reply) => {
+      const { computerId, durationHours } = request.body
+      const result = await app.prisma.$transaction(async (tx) => {
+        const user = await tx.user.upsert({
+          where: { email: DEFAULT_USER_EMAIL },
+          update: {},
+          create: { email: DEFAULT_USER_EMAIL, name: 'Иван Петров', balance: 1500 },
+        })
+        const computer = await tx.computer.findUnique({
+          where: { id: computerId },
+          include: { type: true },
+        })
+        if (!computer) {
+          throw httpError(404, 'Компьютер не найден')
+        }
+        const reserved = await tx.computer.updateMany({
+          where: { id: computerId, status: 'available' },
+          data: { status: 'occupied' },
+        })
+        if (reserved.count === 0) {
+          throw httpError(409, 'Компьютер уже занят или находится на обслуживании')
+        }
+        const cost = computer.type.pricePerHour * durationHours
+        const charged = await tx.user.updateMany({
+          where: { id: user.id, balance: { gte: cost } },
+          data: { balance: { decrement: cost } },
+        })
+        if (charged.count === 0) {
+          throw httpError(400, `Недостаточно средств на балансе. Требуется ${cost} ₽`)
+        }
+        const startedAt = new Date()
+        const endsAt = new Date(startedAt.getTime() + durationHours * 3_600_000)
+        const session = await tx.session.create({
+          data: {
+            userId: user.id,
+            computerId,
+            durationHours,
+            cost,
+            status: 'active',
+            startedAt,
+            endsAt,
+          },
+          include: {
+            computer: {
+              select: {
+                id: true,
+                number: true,
+                status: true,
+                type: { select: { id: true, name: true, pricePerHour: true } },
+              },
+            },
+            user: { select: { id: true, name: true, email: true } },
+          },
+        })
+        const updatedUser = await tx.user.findUniqueOrThrow({
+          where: { id: user.id },
+          select: { balance: true },
+        })
+        return { session, balance: updatedUser.balance }
+      })
+      return reply.code(201).send(result)
+    },
+  )
+
+  // Завершение активной сессии и освобождение компьютера
+  app.post(
+    '/api/sessions/:id/finish',
+    {
+      schema: {
+        operationId: 'finishSession',
+        tags: ['Computers'],
+        summary: 'Завершает активную сессию и освобождает компьютер',
+        params: T.Object({
+          id: T.Integer({ minimum: 1 }),
+        }),
+      },
+    },
+    async (request) => {
+      const { id } = request.params
+      return app.prisma.$transaction(async (tx) => {
+        const existing = await tx.session.findUnique({ where: { id } })
+        if (!existing) {
+          throw httpError(404, 'Сессия не найдена')
+        }
+        const closed = await tx.session.updateMany({
+          where: { id, status: 'active' },
+          data: { status: 'completed', finishedAt: new Date() },
+        })
+        if (closed.count === 0) {
+          throw httpError(409, 'Сессия уже завершена')
+        }
+        await tx.computer.updateMany({
+          where: { id: existing.computerId, status: 'occupied' },
+          data: { status: 'available' },
+        })
+        const session = await tx.session.findUniqueOrThrow({
+          where: { id },
+          include: {
+            computer: {
+              select: {
+                id: true,
+                number: true,
+                status: true,
+                type: { select: { id: true, name: true, pricePerHour: true } },
+              },
+            },
+            user: { select: { id: true, name: true, email: true } },
+          },
+        })
+        return { session }
+      })
+    },
+  )
 
   // Каталог типов компьютеров
   app.get(

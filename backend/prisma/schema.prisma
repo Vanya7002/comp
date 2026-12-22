@@ -14,11 +14,18 @@ enum ComputerStatus {
   maintenance
 }
 
+enum SessionStatus {
+  active
+  completed
+}
+
 model User {
-  id        String   @id @default(cuid())
-  email     String   @unique
+  id        String    @id @default(cuid())
+  email     String    @unique
   name      String?
-  createdAt DateTime @default(now())
+  balance   Int       @default(1500)
+  sessions  Session[]
+  createdAt DateTime  @default(now())
 }
 
 model ComputerType {
@@ -36,6 +43,24 @@ model Computer {
   status    ComputerStatus @default(available)
   typeId    Int
   type      ComputerType   @relation(fields: [typeId], references: [id], onDelete: Restrict)
+  sessions  Session[]
   createdAt DateTime       @default(now())
   updatedAt DateTime       @updatedAt
+}
+
+model Session {
+  id            Int           @id @default(autoincrement())
+  userId        String
+  user          User          @relation(fields: [userId], references: [id], onDelete: Cascade)
+  computerId    Int
+  computer      Computer      @relation(fields: [computerId], references: [id], onDelete: Restrict)
+  durationHours Int
+  cost          Int
+  status        SessionStatus @default(active)
+  startedAt     DateTime      @default(now())
+  endsAt        DateTime
+  finishedAt    DateTime?
+
+  @@index([userId, status])
+  @@index([computerId, status])
 }

@@ -16,6 +16,15 @@ describe('Computer Club Backend API', () => {
     await app?.close()
   })
 
+  it('GET /api returns API info and available endpoints', async () => {
+    const res = await app.inject({ method: 'GET', url: '/api' })
+    assert.equal(res.statusCode, 200)
+    const body = res.json() as { ok: boolean; endpoints: string[] }
+    assert.equal(body.ok, true)
+    assert.ok(body.endpoints.includes('/api/health'))
+    assert.ok(body.endpoints.includes('/api/computers'))
+  })
+
   it('GET /api/health returns ok: true when DB is reachable', async () => {
     const res = await app.inject({ method: 'GET', url: '/api/health' })
     assert.equal(res.statusCode, 200)
@@ -111,6 +120,136 @@ describe('Computer Club Backend API', () => {
         headers: { origin },
       })
       assert.equal(res.headers['access-control-allow-origin'], origin)
+    }
+  })
+
+  it('GET /api/me and POST /api/me/topup persist balance changes and validate amount', async () => {
+    const beforeMe = await app.inject({ method: 'GET', url: '/api/me' })
+    assert.equal(beforeMe.statusCode, 200)
+    const initial = beforeMe.json() as { id: string; email: string; name: string; balance: number }
+    assert.equal(initial.email, 'ivan@example.com')
+    assert.equal(typeof initial.balance, 'number')
+
+    const badSmall = await app.inject({
+      method: 'POST',
+      url: '/api/me/topup',
+      payload: { amount: 50 },
+    })
+    assert.equal(badSmall.statusCode, 400)
+
+    const badNeg = await app.inject({
+      method: 'POST',
+      url: '/api/me/topup',
+      payload: { amount: -100 },
+    })
+    assert.equal(badNeg.statusCode, 400)
+
+    const topup = await app.inject({
+      method: 'POST',
+      url: '/api/me/topup',
+      payload: { amount: 500 },
+    })
+    assert.equal(topup.statusCode, 200)
+    const updated = topup.json() as { balance: number }
+    assert.equal(updated.balance, initial.balance + 500)
+
+    const afterMe = await app.inject({ method: 'GET', url: '/api/me' })
+    assert.equal((afterMe.json() as { balance: number }).balance, initial.balance + 500)
+
+    // Restore initial balance for test isolation
+    await app.prisma.user.update({ where: { id: initial.id }, data: { balance: initial.balance } })
+  })
+
+  it('POST /api/sessions books an available PC, deducts balance, blocks double-booking, and finishes cleanly', async () => {
+    const meBefore = (await app.inject({ method: 'GET', url: '/api/me' })).json() as {
+      id: string
+      balance: number
+    }
+
+    // Book PC01 (id=1, Обычный, 100 ₽/h) for 2 hours => cost 200
+    const created = await app.inject({
+      method: 'POST',
+      url: '/api/sessions',
+      payload: { computerId: 1, durationHours: 2 },
+    })
+    assert.equal(created.statusCode, 201)
+    const createBody = created.json() as {
+      session: { id: number; status: string; durationHours: number; cost: number; computer: { id: number; number: string } }
+      balance: number
+    }
+    assert.equal(createBody.session.status, 'active')
+    assert.equal(createBody.session.durationHours, 2)
+    assert.equal(createBody.session.cost, 200)
+    assert.equal(createBody.session.computer.number, 'PC01')
+    assert.equal(createBody.balance, meBefore.balance - 200)
+
+    // Computer must now be occupied
+    const pcsAfterBook = (await app.inject({ method: 'GET', url: '/api/computers?page=1' })).json() as {
+      items: Array<{ id: number; status: string }>
+    }
+    assert.equal(pcsAfterBook.items.find((c) => c.id === 1)?.status, 'occupied')
+
+    // Double-booking the same PC must fail with 409
+    const doubleBook = await app.inject({
+      method: 'POST',
+      url: '/api/sessions',
+      payload: { computerId: 1, durationHours: 1 },
+    })
+    assert.equal(doubleBook.statusCode, 409)
+
+    // Active sessions list contains our session
+    const activeList = (await app.inject({ method: 'GET', url: '/api/sessions?status=active' })).json() as {
+      items: Array<{ id: number; status: string }>
+    }
+    assert.ok(activeList.items.some((s) => s.id === createBody.session.id))
+
+    // Finish session frees PC01
+    const finished = await app.inject({
+      method: 'POST',
+      url: `/api/sessions/${createBody.session.id}/finish`,
+    })
+    assert.equal(finished.statusCode, 200)
+    assert.equal((finished.json() as { session: { status: string } }).session.status, 'completed')
+
+    const pcsAfterFinish = (await app.inject({ method: 'GET', url: '/api/computers?page=1' })).json() as {
+      items: Array<{ id: number; status: string }>
+    }
+    assert.equal(pcsAfterFinish.items.find((c) => c.id === 1)?.status, 'available')
+
+    // Finishing twice fails with 409
+    const finishAgain = await app.inject({
+      method: 'POST',
+      url: `/api/sessions/${createBody.session.id}/finish`,
+    })
+    assert.equal(finishAgain.statusCode, 409)
+
+    // Cleanup test session and restore balance
+    await app.prisma.session.delete({ where: { id: createBody.session.id } })
+    await app.prisma.user.update({ where: { id: meBefore.id }, data: { balance: meBefore.balance } })
+  })
+
+  it('POST /api/sessions rejects booking when balance is insufficient without locking PC', async () => {
+    const me = (await app.inject({ method: 'GET', url: '/api/me' })).json() as {
+      id: string
+      balance: number
+    }
+    await app.prisma.user.update({ where: { id: me.id }, data: { balance: 50 } })
+
+    try {
+      const res = await app.inject({
+        method: 'POST',
+        url: '/api/sessions',
+        payload: { computerId: 3, durationHours: 2 },
+      })
+      assert.equal(res.statusCode, 400)
+
+      // PC03 must remain available
+      const pcs = (await app.inject({ method: 'GET', url: '/api/computers?page=1' })).json() as {
+        items: Array<{ id: number; status: string }>
+      }
+      assert.equal(pcs.items.find((c) => c.id === 3)?.status, 'available')
+    } finally {
+      await app.prisma.user.update({ where: { id: me.id }, data: { balance: me.balance } })
     }
   })
 })
