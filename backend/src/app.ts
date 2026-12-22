@@ -18,6 +18,16 @@ function httpError(statusCode: number, message: string): FastifyError {
   return err
 }
 
+function isPrismaUniqueError(err: unknown): boolean {
+  return typeof err === 'object' && err !== null && 'code' in err && err.code === 'P2002'
+}
+
+const ComputerStatusSchema = T.Union([
+  T.Literal('available'),
+  T.Literal('occupied'),
+  T.Literal('maintenance'),
+])
+
 export async function buildApp() {
   const app = Fastify({
     logger: true,
@@ -43,6 +53,7 @@ export async function buildApp() {
       'https://vanya7002.github.io',
       /^http:\/\/(localhost|127\.0\.0\.1):\d+$/,
     ],
+    methods: ['GET', 'POST', 'PATCH', 'DELETE', 'OPTIONS'],
     credentials: false,
   })
 
@@ -413,6 +424,112 @@ export async function buildApp() {
         app.prisma.computer.count({ where }),
       ])
       return { items, page, total }
+    },
+  )
+
+  // Добавление нового компьютера
+  app.post(
+    '/api/computers',
+    {
+      schema: {
+        operationId: 'createComputer',
+        tags: ['Computers'],
+        summary: 'Добавляет новый компьютер',
+        body: T.Object({
+          number: T.String({ minLength: 1, maxLength: 32 }),
+          typeId: T.Integer({ minimum: 1 }),
+          status: T.Optional(ComputerStatusSchema),
+        }),
+      },
+    },
+    async (request, reply) => {
+      const number = request.body.number.trim()
+      if (!number) throw httpError(400, 'Укажите номер компьютера')
+      const computerType = await app.prisma.computerType.findUnique({
+        where: { id: request.body.typeId },
+        select: { id: true },
+      })
+      if (!computerType) throw httpError(400, 'Указанный тип компьютера не найден')
+      try {
+        const created = await app.prisma.computer.create({
+          data: {
+            number,
+            typeId: request.body.typeId,
+            status: request.body.status ?? 'available',
+          },
+          select: { id: true, number: true, typeId: true, status: true },
+        })
+        return reply.code(201).send(created)
+      } catch (err) {
+        if (isPrismaUniqueError(err)) {
+          throw httpError(409, `Компьютер «${number}» уже существует`)
+        }
+        throw err
+      }
+    },
+  )
+
+  // Редактирование компьютера
+  app.patch(
+    '/api/computers/:id',
+    {
+      schema: {
+        operationId: 'updateComputer',
+        tags: ['Computers'],
+        summary: 'Обновляет параметры компьютера',
+        params: T.Object({
+          id: T.Integer({ minimum: 1 }),
+        }),
+        body: T.Object({
+          number: T.Optional(T.String({ minLength: 1, maxLength: 32 })),
+          typeId: T.Optional(T.Integer({ minimum: 1 })),
+          status: T.Optional(ComputerStatusSchema),
+        }),
+      },
+    },
+    async (request) => {
+      const { id } = request.params
+      const existing = await app.prisma.computer.findUnique({ where: { id } })
+      if (!existing) throw httpError(404, 'Компьютер не найден')
+
+      const data: { number?: string; typeId?: number; status?: 'available' | 'occupied' | 'maintenance' } = {}
+      if (request.body.number !== undefined) {
+        const trimmed = request.body.number.trim()
+        if (!trimmed) throw httpError(400, 'Укажите номер компьютера')
+        data.number = trimmed
+      }
+      if (request.body.typeId !== undefined) {
+        const computerType = await app.prisma.computerType.findUnique({
+          where: { id: request.body.typeId },
+          select: { id: true },
+        })
+        if (!computerType) throw httpError(400, 'Указанный тип компьютера не найден')
+        data.typeId = request.body.typeId
+      }
+      if (request.body.status !== undefined) {
+        data.status = request.body.status
+      }
+
+      try {
+        return await app.prisma.$transaction(async (tx) => {
+          if (data.status === 'available' || data.status === 'maintenance') {
+            await tx.session.updateMany({
+              where: { computerId: id, status: 'active' },
+              data: { status: 'completed', finishedAt: new Date() },
+            })
+          }
+          return tx.computer.update({
+            where: { id },
+            data,
+            select: { id: true, number: true, typeId: true, status: true },
+          })
+        })
+      } catch (err) {
+        if (isPrismaUniqueError(err)) {
+          throw httpError(409, `Компьютер «${data.number}» уже существует`)
+        }
+        throw err
+      }
     },
   )
 

@@ -35,8 +35,13 @@ import {
   Typography,
 } from "@mui/material";
 import { useAuth } from "../context/auth";
-import { fetchComputers, type ComputerDto } from "../api/computerAPI";
-import { fetchComputerTypes } from "../api/computerTypes";
+import {
+  createComputer,
+  fetchComputers,
+  updateComputer,
+  type ComputerDto,
+} from "../api/computerAPI";
+import { fetchComputerTypes, type ComputerTypeDto } from "../api/computerTypes";
 import {
   extractApiError,
   fetchMe,
@@ -196,12 +201,22 @@ export default function WorkspacePage() {
 
   // Real computers & booking state
   const [computers, setComputers] = useState<ComputerDto[]>([]);
+  const [computerTypes, setComputerTypes] = useState<ComputerTypeDto[]>([]);
   const [computerPrices, setComputerPrices] = useState<Record<number, number>>({});
   const [computerTypeNames, setComputerTypeNames] = useState<Record<number, string>>({});
   const [computersLoading, setComputersLoading] = useState(false);
   const [computersError, setComputersError] = useState("");
   const [selectedComputer, setSelectedComputer] = useState<BookableComputer | null>(null);
   const [bookingNotice, setBookingNotice] = useState("");
+
+  // Admin add/edit computer dialog state
+  const [editorOpen, setEditorOpen] = useState(false);
+  const [editingPcId, setEditingPcId] = useState<number | null>(null);
+  const [pcNumber, setPcNumber] = useState("");
+  const [pcTypeId, setPcTypeId] = useState<number>(1);
+  const [pcStatus, setPcStatus] = useState<ComputerStatus>("available");
+  const [editorBusy, setEditorBusy] = useState(false);
+  const [editorError, setEditorError] = useState("");
 
   // Real sessions state
   const [sessions, setSessions] = useState<SessionDto[]>([]);
@@ -242,6 +257,7 @@ export default function WorkspacePage() {
         ]);
         if (!active) return;
         setComputers(computerResponse.items);
+        setComputerTypes(typeResponse.items);
         setComputerPrices(
           Object.fromEntries(typeResponse.items.map((item) => [item.id, item.pricePerHour]))
         );
@@ -336,6 +352,59 @@ export default function WorkspacePage() {
       setSessionsError(extractApiError(err, "Не удалось завершить сессию."));
     } finally {
       setFinishingId(null);
+    }
+  };
+
+  const openCreateComputer = () => {
+    const nextNum = `PC${String(computers.length + 1).padStart(2, "0")}`;
+    setEditingPcId(null);
+    setPcNumber(nextNum);
+    setPcTypeId(computerTypes[0]?.id ?? 1);
+    setPcStatus("available");
+    setEditorError("");
+    setEditorOpen(true);
+  };
+
+  const openEditComputer = (pc: ComputerDto) => {
+    setEditingPcId(pc.id);
+    setPcNumber(pc.number);
+    setPcTypeId(pc.typeId);
+    setPcStatus(pc.status);
+    setEditorError("");
+    setEditorOpen(true);
+  };
+
+  const handleSaveComputer = async () => {
+    const trimmed = pcNumber.trim();
+    if (!trimmed) {
+      setEditorError("Введите номер компьютера (например, PC16).");
+      return;
+    }
+    setEditorBusy(true);
+    setEditorError("");
+    try {
+      if (editingPcId === null) {
+        const created = await createComputer({
+          number: trimmed,
+          typeId: pcTypeId,
+          status: pcStatus,
+        });
+        setComputers((prev) => [...prev, created]);
+        setBookingNotice(`Компьютер ${created.number} добавлен.`);
+      } else {
+        const updated = await updateComputer(editingPcId, {
+          number: trimmed,
+          typeId: pcTypeId,
+          status: pcStatus,
+        });
+        setComputers((prev) => prev.map((item) => (item.id === updated.id ? updated : item)));
+        setBookingNotice(`Компьютер ${updated.number} обновлён.`);
+      }
+      setEditorOpen(false);
+    } catch (err) {
+      setEditorError(extractApiError(err, "Не удалось сохранить компьютер."));
+    } finally {
+      setEditorBusy(false);
     }
   };
 
@@ -762,7 +831,7 @@ export default function WorkspacePage() {
             <Button
               variant="contained"
               startIcon={<Add />}
-              onClick={() => alert("Добавление компьютера подключим к backend позже.")}
+              onClick={openCreateComputer}
             >
               Добавить ПК
             </Button>
@@ -886,7 +955,7 @@ export default function WorkspacePage() {
                 <Button
                   size="small"
                   startIcon={<EditOutlined />}
-                  onClick={() => alert(`Настройки ${pc.number} появятся после подключения backend.`)}
+                  onClick={() => openEditComputer(pc)}
                 >
                   Изменить
                 </Button>
@@ -931,6 +1000,64 @@ export default function WorkspacePage() {
           );
         }}
       />
+
+      <Dialog open={editorOpen} onClose={() => !editorBusy && setEditorOpen(false)} maxWidth="xs" fullWidth>
+        <DialogTitle sx={{ fontWeight: 750 }}>
+          {editingPcId === null ? "Добавить компьютер" : "Изменить компьютер"}
+        </DialogTitle>
+        <DialogContent sx={{ display: "grid", gap: 2, pt: "8px !important" }}>
+          <TextField
+            label="Номер ПК"
+            value={pcNumber}
+            onChange={(e) => {
+              setPcNumber(e.target.value);
+              setEditorError("");
+            }}
+            placeholder="PC16"
+            required
+            fullWidth
+          />
+          <TextField
+            select
+            label="Тип ПК"
+            value={pcTypeId}
+            onChange={(e) => setPcTypeId(Number(e.target.value))}
+            fullWidth
+          >
+            {(computerTypes.length > 0
+              ? computerTypes
+              : [
+                  { id: 1, name: "Обычный", pricePerHour: 100 },
+                  { id: 2, name: "VIP", pricePerHour: 180 },
+                ]
+            ).map((t) => (
+              <MenuItem key={t.id} value={t.id}>
+                {t.name} ({t.pricePerHour} ₽/ч)
+              </MenuItem>
+            ))}
+          </TextField>
+          <TextField
+            select
+            label="Статус"
+            value={pcStatus}
+            onChange={(e) => setPcStatus(e.target.value as ComputerStatus)}
+            fullWidth
+          >
+            <MenuItem value="available">Свободен</MenuItem>
+            <MenuItem value="occupied">Занят</MenuItem>
+            <MenuItem value="maintenance">Обслуживание</MenuItem>
+          </TextField>
+          {editorError && <Alert severity="error">{editorError}</Alert>}
+        </DialogContent>
+        <DialogActions sx={{ px: 3, pb: 2.5 }}>
+          <Button onClick={() => setEditorOpen(false)} disabled={editorBusy}>
+            Отмена
+          </Button>
+          <Button variant="contained" onClick={() => void handleSaveComputer()} disabled={editorBusy}>
+            {editorBusy ? "Сохраняем..." : editingPcId === null ? "Добавить" : "Сохранить"}
+          </Button>
+        </DialogActions>
+      </Dialog>
     </Box>
   );
 }

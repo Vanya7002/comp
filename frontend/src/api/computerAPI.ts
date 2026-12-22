@@ -30,3 +30,24 @@ export async function fetchComputers(
 
   return data;
 }
+
+export interface ComputerMutationDto {
+  number: string;
+  typeId: number;
+  status: ComputerStatus;
+}
+
+export async function createComputer(
+  payload: ComputerMutationDto
+): Promise<ComputerDto> {
+  const { data } = await http.post<ComputerDto>("/computers", payload);
+  return data;
+}
+
+export async function updateComputer(
+  id: number,
+  payload: Partial<ComputerMutationDto>
+): Promise<ComputerDto> {
+  const { data } = await http.patch<ComputerDto>(`/computers/${id}`, payload);
+  return data;
+}

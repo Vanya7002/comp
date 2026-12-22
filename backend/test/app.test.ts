@@ -252,4 +252,58 @@ describe('Computer Club Backend API', () => {
       await app.prisma.user.update({ where: { id: me.id }, data: { balance: me.balance } })
     }
   })
+
+  it('POST /api/computers creates a PC, rejects duplicates, and PATCH /api/computers/:id updates it', async () => {
+    const created = await app.inject({
+      method: 'POST',
+      url: '/api/computers',
+      payload: { number: 'PC99', typeId: 2, status: 'available' },
+    })
+    assert.equal(created.statusCode, 201)
+    const pc = created.json() as { id: number; number: string; typeId: number; status: string }
+    assert.equal(pc.number, 'PC99')
+    assert.equal(pc.typeId, 2)
+    assert.equal(pc.status, 'available')
+
+    try {
+      // Duplicate number must return 409
+      const dup = await app.inject({
+        method: 'POST',
+        url: '/api/computers',
+        payload: { number: 'PC99', typeId: 1 },
+      })
+      assert.equal(dup.statusCode, 409)
+
+      // Invalid typeId must return 400
+      const badType = await app.inject({
+        method: 'POST',
+        url: '/api/computers',
+        payload: { number: 'PC98', typeId: 9999 },
+      })
+      assert.equal(badType.statusCode, 400)
+
+      // PATCH updates number, typeId, and status
+      const updated = await app.inject({
+        method: 'PATCH',
+        url: `/api/computers/${pc.id}`,
+        payload: { number: 'PC99-VIP', typeId: 1, status: 'maintenance' },
+      })
+      assert.equal(updated.statusCode, 200)
+      const edited = updated.json() as { id: number; number: string; typeId: number; status: string }
+      assert.equal(edited.id, pc.id)
+      assert.equal(edited.number, 'PC99-VIP')
+      assert.equal(edited.typeId, 1)
+      assert.equal(edited.status, 'maintenance')
+
+      // PATCH non-existent id returns 404
+      const missing = await app.inject({
+        method: 'PATCH',
+        url: '/api/computers/999999',
+        payload: { status: 'available' },
+      })
+      assert.equal(missing.statusCode, 404)
+    } finally {
+      await app.prisma.computer.delete({ where: { id: pc.id } })
+    }
+  })
 })
